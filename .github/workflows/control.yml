@@ -1,0 +1,40 @@
+name: control
+# Manual controls for the agents (GitHub app: Actions -> control -> Run workflow).
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Command"
+        required: true
+        type: choice
+        options: [kill, stop, start, clear_halt, mode, approve, reject, limit, reset]
+      arg:
+        description: "mode = auto|approval, approve/reject = proposal id (e.g. P12), limit = key=value (e.g. stop=5)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: axon-cmd
+  cancel-in-progress: false
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Queue command
+        env:
+          ACTION: ${{ inputs.action }}
+          ARG: ${{ inputs.arg }}
+        run: |
+          URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          for i in 1 2 3 4 5; do
+            rm -rf c; git clone -q --depth 1 --branch cmd "$URL" c 2>/dev/null || { mkdir c; git -C c init -q -b cmd; git -C c remote add origin "$URL"; echo "[]" > c/cmd.json; }
+            node -e '
+              const fs=require("fs");const f="c/cmd.json";let l=[];try{l=JSON.parse(fs.readFileSync(f,"utf8"))}catch(e){}
+              const id=l.reduce((m,x)=>Math.max(m,x.id),0)+1;l.push({id,action:process.env.ACTION,arg:process.env.ARG,t:Date.now()});
+              fs.writeFileSync(f,JSON.stringify(l.slice(-50)));console.log("queued #"+id+" "+process.env.ACTION+" "+process.env.ARG)'
+            (cd c && git add -A && git -c user.name=axon-bot -c user.email=axon-bot@users.noreply.github.com commit -q -m cmd && git push -q origin HEAD:cmd) && exit 0
+            sleep 2
+          done
+          exit 1

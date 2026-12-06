@@ -1,0 +1,35 @@
+name: agents
+# Paper-trading agents. Runs every 5 minutes; each run ticks every 30 s for ~4.5 minutes. Paper money only.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: axon-agents
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare state and command clones
+        run: |
+          URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git clone --quiet --depth 1 --branch data "$URL" statedir 2>/dev/null || { mkdir -p statedir; git -C statedir init -q -b data; git -C statedir remote add origin "$URL"; }
+          git clone --quiet --depth 1 --branch cmd "$URL" cmddir 2>/dev/null || { mkdir -p cmddir; git -C cmddir init -q -b cmd; git -C cmddir remote add origin "$URL"; }
+      - name: Run agents
+        env:
+          CMD_DIR: cmddir
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+        run: node agent/run.mjs statedir/state.json
+      - name: Publish state
+        if: always()
+        run: |
+          cd statedir
+          git add -A
+          git -c user.name=axon-bot -c user.email=axon-bot@users.noreply.github.com commit -q --amend -m "state" 2>/dev/null || git -c user.name=axon-bot -c user.email=axon-bot@users.noreply.github.com commit -q -m "state"
+          git push -q --force origin HEAD:data
